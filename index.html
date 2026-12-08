@@ -22,6 +22,7 @@
   @media (max-width: 899px) { nav { flex-direction: column; align-items: center; } }
 
   #calc { max-width: 380px; margin: 0 auto; }
+  #add { width: 100%; height: 48px; font-size: 1.1rem; }
   #calc h1, #result, #details, #actual, #saved { text-align: center; }
   label { display: block; margin: 16px 0 6px; }
   input, select { font: inherit; }
@@ -68,8 +69,11 @@
   #popup .dial button { position: absolute; width: 30px; height: 30px; border: 0; border-radius: 50%; transform: translate(-50%, -50%); }
   #popup .dial button:hover { background: #2563eb44; }
   #popup .dial button.on { background: #2563eb; }
-  .hand { position: absolute; left: 50%; top: 50%; height: 2px; margin-top: -1px; background: #2563eb; transform-origin: left center; }
-  .hand::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #2563eb; }
+  .hand { position: absolute; left: 50%; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px;
+          background: #2563eb; transform-origin: left center; pointer-events: none; }
+  .hand.idle { opacity: .45; }
+  .dial::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px;
+                 border-radius: 50%; background: #2563eb; }
 </style>
 </head>
 <body>
@@ -316,28 +320,34 @@
       choice(dial, text, selected, onclick);
       dial.lastChild.style.left = `${115 + radius * Math.sin(angle)}px`;
       dial.lastChild.style.top = `${115 - radius * Math.cos(angle)}px`;
-      if (!selected) return;
-      const hand = document.createElement('div');
-      hand.className = 'hand';
-      hand.style.width = `${radius - 15}px`;
-      hand.style.transform = `rotate(${position * 30 - 90}deg)`;
-      dial.prepend(hand);
     };
+
+    // Both hands are always drawn. The one you are setting is solid.
+    const addHand = (degrees, length, active) => {
+      const hand = document.createElement('div');
+      hand.className = active ? 'hand' : 'hand idle';
+      hand.style.width = `${length}px`;
+      hand.style.transform = `rotate(${degrees - 90}deg)`;
+      dial.append(hand);
+    };
+    const inner = !use12 && (hour === 0 || hour > 12);
+    addHand((hour % 12) * 30, inner ? 47 : 55, mode === 'hour');
+    addHand(minute * 6, 80, mode === 'minute');
     const pickHour = h => () => { set(h, minute); showClock(el, 'minute'); };
 
     if (mode === 'minute') {
       for (let i = 0; i < 12; i++) {
         const m = i * 5;
-        place(i, 95, pad(m), t?.m === m, () => { set(hour, m); closePopup(); });
+        place(i, 95, pad(m), minute === m, () => { set(hour, m); closePopup(); });
       }
       return;
     }
     // Outer ring 1-12. In 24h mode the inner ring holds 13-23 and 00.
     for (let h = 1; h <= 12; h++) {
-      place(h, 95, h, t?.h === h, pickHour(h));
+      place(h, 95, h, hour === h, pickHour(h));
       if (!use12) {
         const late = (h + 12) % 24;
-        place(h, 62, pad(late), t?.h === late, pickHour(late));
+        place(h, 62, pad(late), hour === late, pickHour(late));
       }
     }
   }
@@ -632,15 +642,23 @@
   $('f12').onclick = () => setFormat(true);
 
   // ---------- Start up ----------
-  writeTime(start, 8 * 60);
+  // The first open of the day fills in the current time. Later opens keep it.
+  const openedOn = todayKey();
+  const now = new Date();
+  writeTime(start, now.getHours() * 60 + now.getMinutes());
   const day = load('workHoursDay');
-  if (day.date === todayKey()) {
-    start.value = '';
+  if (day.date === openedOn) {
     if (day.start) writeTime(start, toMinutes(day.start));
     if (day.leave) writeTime(leave, toMinutes(day.leave));
     extra.value = day.extra;
   }
   setFormat(use12);
+  dayChanged();   // remember the start time straight away
+
+  // A tab left open overnight starts fresh the next day
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && todayKey() !== openedOn) location.reload();
+  });
 </script>
 </body>
 </html>
