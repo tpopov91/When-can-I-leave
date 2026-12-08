@@ -421,15 +421,29 @@
       !isNaN(readTime(start)) && !isNaN(readTime(leave)) ? 'Leave time is too early for this start time and breaks.' : '';
   }
 
+  // The leave time follows the calculation until you change it yourself
+  let ownLeave = false;
+
+  function fillLeave() {
+    const end = readTime(start) + WORK + BREAK + readBreaks(extra);
+    if (end < 1440) writeTime(leave, end);   // false for NaN too
+    else leave.value = '';
+    leave.classList.remove('bad');
+  }
+
   // Today's calculator fields are remembered if the page is closed
-  function dayChanged() {
+  function dayChanged(e) {
+    if (e && (e.target === leave || e.target === leaveAmPm)) ownLeave = leave.value.trim() !== '';
+    else if (!ownLeave) fillLeave();
     const keep = el => isNaN(readTime(el)) ? '' : stored(readTime(el));
-    put('workHoursDay', { date: todayKey(), start: keep(start), extra: extra.value, leave: keep(leave) });
+    put('workHoursDay', { date: todayKey(), start: keep(start), extra: extra.value, leave: ownLeave ? keep(leave) : '' });
     update();
     preview();
   }
   for (const el of [start, extra, leave]) el.addEventListener('input', dayChanged);
   for (const sel of [startAmPm, leaveAmPm]) sel.addEventListener('change', dayChanged);
+  // Emptying the leave field brings the calculated time back
+  leave.addEventListener('change', () => { if (!leave.value.trim()) dayChanged(); });
 
   add.onclick = () => {
     const key = todayKey(), worked = workedBetween(start, leave, extra);
@@ -649,7 +663,10 @@
   const day = load('workHoursDay');
   if (day.date === openedOn) {
     if (day.start) writeTime(start, toMinutes(day.start));
-    if (day.leave) writeTime(leave, toMinutes(day.leave));
+    if (day.leave) {
+      writeTime(leave, toMinutes(day.leave));
+      ownLeave = true;
+    }
     extra.value = day.extra;
   }
   setFormat(use12);
