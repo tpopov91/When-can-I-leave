@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Work Hours</title>
+<style>
+  :root { color-scheme: light dark; }
+  :root[data-theme=light] { color-scheme: light; }
+  :root[data-theme=dark] { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 32px auto; padding: 0 16px; }
+
+  /* One style and size for every button */
+  button { width: 140px; height: 40px; padding: 0; font: inherit; font-size: .9rem; cursor: pointer;
+           border: 1px solid #8888; border-radius: 8px; background: none; color: inherit; }
+  button:hover:not(:disabled) { border-color: #2563eb; }
+  button.on { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 24px; }
+  .group, .actions { display: flex; justify-content: center; gap: 4px; }
+  .actions { margin: 16px 0; }
+  @media (max-width: 899px) { nav { flex-direction: column; align-items: center; } }
+
+  #calc { max-width: 380px; margin: 0 auto; }
+  #calc h1, #result, #details, #actual, #saved { text-align: center; }
+  label { display: block; margin: 16px 0 6px; }
+  input, select { font: inherit; }
+  input:not([type=checkbox]) { box-sizing: border-box; width: 100%; font-size: 1.2rem; padding: 8px; }
+  input.bad { outline: 2px solid #dc2626; }
+  .timebox { display: flex; gap: 4px; justify-content: flex-end; }
+  select.ampm { display: none; }
+  body.h12 select.ampm { display: block; }
+  #popup select.ampm { height: 36px; margin-left: 6px; font-size: 1rem; }
+  #result { font-size: 2rem; font-weight: 700; margin: 24px 0 8px; }
+  #details { line-height: 1.7; opacity: .75; }
+  #month { max-width: 200px; }
+
+  .scroll { overflow-x: auto; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { border: 1px solid #8886; padding: 4px 6px; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  tbody td:nth-child(2) { text-align: center; }
+  td input:not([type=checkbox]) { font-size: 1rem; padding: 4px; text-align: right; border: 1px solid #8886; background: none; color: inherit; }
+  td input.time { width: 64px; }
+  td input.breaks { width: 56px; }
+  input:disabled, select:disabled { opacity: .35; }
+  tr.weekend { background: #8882; }
+  tr.holiday { background: #f59e0b26; }
+  tr.today { background: #2563eb33; }
+  tfoot td { font-weight: 700; }
+  .plus { color: #16a34a; }
+  .minus { color: #dc2626; }
+  #restore { display: none; }
+
+  /* Calendar and clock pickers */
+  button.icon { flex: none; width: 34px; height: auto; min-height: 30px; display: grid; place-items: center; }
+  .icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .monthbox { display: flex; gap: 4px; }
+  #popup { position: absolute; z-index: 1; width: 252px; padding: 10px; box-sizing: border-box;
+           background: Canvas; color: CanvasText; border: 1px solid #8888; border-radius: 10px; box-shadow: 0 8px 24px #0005; }
+  #popup[hidden] { display: none; }
+  #popup .grid { display: grid; gap: 4px; margin-top: 6px; }
+  #popup button { width: 100%; height: 32px; }
+  #popup .head { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; text-align: center; }
+  #popup .time-head { display: flex; justify-content: center; align-items: center; gap: 4px; font-size: 1.4rem; }
+  #popup .time-head button { width: 56px; height: 36px; font-size: 1.2rem; }
+  #popup .dial { position: relative; width: 230px; height: 230px; margin-top: 8px; border-radius: 50%; background: #8882; }
+  #popup .dial button { position: absolute; width: 30px; height: 30px; border: 0; border-radius: 50%; transform: translate(-50%, -50%); }
+  #popup .dial button:hover { background: #2563eb44; }
+  #popup .dial button.on { background: #2563eb; }
+  .hand { position: absolute; left: 50%; top: 50%; height: 2px; margin-top: -1px; background: #2563eb; transform-origin: left center; }
+  .hand::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #2563eb; }
+</style>
+</head>
+<body>
+  <nav>
+    <div class="group">
+      <button id="tabCalc" class="on">Calculator</button>
+      <button id="tabSheet">Month sheet</button>
+    </div>
+    <div class="group">
+      <button id="f24">24h</button>
+      <button id="f12">AM/PM</button>
+    </div>
+    <div class="group">
+      <button id="light">Light</button>
+      <button id="dark">Dark</button>
+    </div>
+  </nav>
+
+  <section id="calc">
+    <h1>When can I leave?</h1>
+    <label for="start">Start time</label>
+    <div class="timebox"><input id="start" autocomplete="off"></div>
+    <label for="extra">Extra breaks in minutes (optional)</label>
+    <input id="extra" inputmode="numeric" autocomplete="off" placeholder="0">
+    <div id="result" aria-live="polite"></div>
+    <div id="details"></div>
+    <label for="leave">Actual leave time</label>
+    <div class="timebox"><input id="leave" autocomplete="off"></div>
+    <p id="actual" aria-live="polite"></p>
+    <div class="actions"><button id="add" disabled>Add today to sheet</button></div>
+    <p id="saved" aria-live="polite"></p>
+  </section>
+
+  <section id="sheet" hidden>
+    <label for="month">Month</label>
+    <div class="monthbox"><input id="month" autocomplete="off" placeholder="MM/YYYY"></div>
+    <p>The 30 min break is taken off automatically. Enter only extra breaks, in minutes.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Date</th><th>Holiday</th><th>Start time</th><th>Leave time</th><th>Extra breaks</th><th>Worked</th><th>Minimum</th><th>Difference</th></tr></thead>
+        <tbody id="rows"></tbody>
+        <tfoot><tr><td colspan="5">Total</td><td id="sumWorked"></td><td id="sumMin"></td><td id="sumDiff"></td></tr></tfoot>
+      </table>
+    </div>
+    <div class="actions">
+      <button id="backup">Save backup</button>
+      <button id="restoreButton">Restore backup</button>
+      <input type="file" id="restore" accept=".json">
+    </div>
+  </section>
+
+<div id="popup" hidden></div>
+
+<script>
+  const WORK = 7 * 60 + 30;
+  const BREAK = 30;
+
+  const $ = id => document.getElementById(id);
+  const start = $('start'), extra = $('extra'), leave = $('leave'), add = $('add');
+  const month = $('month'), rows = $('rows');
+  const pad = n => String(n).padStart(2, '0');
+
+  // ---------- Storage ----------
+  const load = key => {
+    try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+  };
+  const put = (key, value) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+  };
+
+  // Each store is keyed by date, e.g. "2026-12-08"
+  const KEYS = {
+    worked: 'workHours',           // minutes
+    starts: 'workHoursStarts',     // "08:10"
+    leaves: 'workHoursLeaves',     // "16:20"
+    breaks: 'workHoursBreaks',     // extra minutes
+    holidays: 'workHoursHolidays'  // true
+  };
+  const db = {};
+  for (const name in KEYS) db[name] = load(KEYS[name]);
+
+  function save() {
+    const ok = Object.keys(KEYS).map(name => put(KEYS[name], db[name]));
+    if (ok.includes(false)) alert('This browser is blocking storage. Use "Save backup".');
+  }
+
+  // ---------- Time helpers ----------
+  let use12 = false;
+  try { use12 = localStorage.getItem('workHours12h') === '1'; } catch {}
+
+  const stored = min => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+  const toMinutes = v => v.split(':').reduce((h, m) => h * 60 + +m, 0);
+  const hm = min => `${Math.floor(min / 60)}:${pad(min % 60)}`;
+  const signed = d => (d > 0 ? '+' : d < 0 ? '-' : '') + hm(Math.abs(d));
+  const colour = d => d > 0 ? 'plus' : d < 0 ? 'minus' : '';
+  const isWeekend = date => date.getDay() % 6 === 0;
+
+  function todayKey() {
+    const now = new Date();
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+
+  function clock(total) {
+    const h = Math.floor(total / 60) % 24;
+    const m = pad(total % 60);
+    return use12 ? `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}` : `${pad(h)}:${m}`;
+  }
+
+  // Accepts 8, 830, 8:30, 8.30 and an optional typed am/pm
+  function parts(text) {
+    const t = text.trim().toLowerCase().match(/^(\d{1,2})(?:[:.]?(\d{2}))?\s*(?:([ap])\.?(?:m\.?)?)?$/);
+    if (!t) return null;
+    const h = +t[1], m = +(t[2] || 0), half = t[3];
+    if (m > 59 || h > 23 || (half && (h < 1 || h > 12))) return null;
+    return { h, m, half };
+  }
+
+  const ampm = el => el.nextElementSibling;
+
+  // Minutes after midnight, or NaN
+  function readTime(el) {
+    const t = parts(el.value);
+    if (!t) return NaN;
+    let { h } = t;
+    const half = t.half || (use12 && h >= 1 && h <= 12 ? ampm(el).value[0].toLowerCase() : '');
+    if (half) h = h % 12 + (half === 'p' ? 12 : 0);
+    return h * 60 + t.m;
+  }
+
+  function writeTime(el, min) {
+    const h = Math.floor(min / 60);
+    el.value = use12 ? `${h % 12 || 12}:${pad(min % 60)}` : stored(min);
+    ampm(el).value = h < 12 ? 'AM' : 'PM';
+  }
+
+  // Adds the AM/PM dropdown. Its default is AM for start fields and PM for leave
+  // fields. A typed am/pm or a 24h hour moves it automatically.
+  function addAmPm(el, initial) {
+    const sel = document.createElement('select');
+    sel.className = 'ampm';
+    sel.setAttribute('aria-label', 'AM or PM');
+    sel.add(new Option('AM'));
+    sel.add(new Option('PM'));
+    sel.value = initial;
+    el.after(sel);
+    el.addEventListener('input', () => {
+      if (!el.value.trim()) { sel.value = initial; return; }
+      const t = parts(el.value);
+      if (!t) return;
+      if (t.half) sel.value = t.half === 'p' ? 'PM' : 'AM';
+      else if (t.h === 0 || t.h > 12) sel.value = t.h >= 12 ? 'PM' : 'AM';
+    });
+    el.addEventListener('change', () => {
+      const min = readTime(el);
+      el.classList.toggle('bad', el.value.trim() !== '' && isNaN(min));
+      if (!isNaN(min)) writeTime(el, min);
+    });
+    return sel;
+  }
+
+  // ---------- Pickers ----------
+  const popup = $('popup');
+  let anchor = null;
+
+  const closePopup = () => { popup.hidden = true; anchor = null; };
+
+  function iconButton(name, shape, open) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'icon';
+    btn.title = name;
+    btn.setAttribute('aria-label', name);
+    btn.innerHTML = `<svg viewBox="0 0 24 24">${shape}</svg>`;
+    btn.onclick = () => {
+      if (anchor === btn) return closePopup();
+      anchor = btn;
+      open();
+      popup.hidden = false;
+      const box = btn.getBoundingClientRect();
+      const left = Math.min(box.right - popup.offsetWidth, document.documentElement.clientWidth - popup.offsetWidth - 8);
+      popup.style.left = `${Math.max(8, left) + scrollX}px`;
+      const below = box.bottom + 4 + popup.offsetHeight <= innerHeight;
+      popup.style.top = `${(below ? box.bottom + 4 : Math.max(8, box.top - popup.offsetHeight - 4)) + scrollY}px`;
+    };
+    return btn;
+  }
+
+  function choice(parent, text, selected, onclick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    btn.classList.toggle('on', selected);
+    btn.onclick = onclick;
+    parent.append(btn);
+  }
+
+  function grid(columns) {
+    const div = document.createElement('div');
+    div.className = 'grid';
+    div.style.gridTemplateColumns = `repeat(${columns}, 1fr)`;
+    popup.append(div);
+    return div;
+  }
+
+  // Picking behaves exactly like typing into the field
+  function enter(el, text) {
+    el.value = text;
+    el.dispatchEvent(new Event('input'));
+    el.dispatchEvent(new Event('change'));
+  }
+
+  // A clock face: pick the hour, then the minutes
+  function showClock(el, mode = 'hour') {
+    popup.innerHTML = '';
+    const t = parts(el.value);
+    const usual = ampm(el).value === 'PM' ? (use12 ? 4 : 16) : 8;
+    const hour = t ? t.h : usual, minute = t ? t.m : 0;
+    const set = (h, m) => enter(el, `${use12 ? h : pad(h)}:${pad(m)}`);
+
+    const head = document.createElement('div');
+    head.className = 'time-head';
+    popup.append(head);
+    choice(head, use12 ? hour : pad(hour), mode === 'hour', () => showClock(el, 'hour'));
+    head.append(':');
+    choice(head, pad(minute), mode === 'minute', () => showClock(el, 'minute'));
+    if (use12) {
+      // Same AM/PM dropdown as beside the field, kept in step with it
+      const half = ampm(el).cloneNode(true);
+      half.value = ampm(el).value;
+      half.onchange = () => {
+        ampm(el).value = half.value;
+        ampm(el).dispatchEvent(new Event('change'));
+      };
+      head.append(half);
+    }
+
+    const dial = document.createElement('div');
+    dial.className = 'dial';
+    popup.append(dial);
+
+    // Position 0 is at 12 o'clock, 12 positions per turn
+    const place = (position, radius, text, selected, onclick) => {
+      const angle = position * Math.PI / 6;
+      choice(dial, text, selected, onclick);
+      dial.lastChild.style.left = `${115 + radius * Math.sin(angle)}px`;
+      dial.lastChild.style.top = `${115 - radius * Math.cos(angle)}px`;
+      if (!selected) return;
+      const hand = document.createElement('div');
+      hand.className = 'hand';
+      hand.style.width = `${radius - 15}px`;
+      hand.style.transform = `rotate(${position * 30 - 90}deg)`;
+      dial.prepend(hand);
+    };
+    const pickHour = h => () => { set(h, minute); showClock(el, 'minute'); };
+
+    if (mode === 'minute') {
+      for (let i = 0; i < 12; i++) {
+        const m = i * 5;
+        place(i, 95, pad(m), t?.m === m, () => { set(hour, m); closePopup(); });
+      }
+      return;
+    }
+    // Outer ring 1-12. In 24h mode the inner ring holds 13-23 and 00.
+    for (let h = 1; h <= 12; h++) {
+      place(h, 95, h, t?.h === h, pickHour(h));
+      if (!use12) {
+        const late = (h + 12) % 24;
+        place(h, 62, pad(late), t?.h === late, pickHour(late));
+      }
+    }
+  }
+
+  function addClock(el) {
+    const btn = iconButton('Pick a time', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', () => showClock(el));
+    ampm(el).after(btn);
+    return btn;
+  }
+
+  function showCalendar(year) {
+    popup.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'head';
+    popup.append(head);
+    choice(head, '<', false, () => showCalendar(year - 1));
+    head.append(Object.assign(document.createElement('b'), { textContent: year }));
+    choice(head, '>', false, () => showCalendar(year + 1));
+
+    const months = grid(3);
+    for (let m = 1; m <= 12; m++) {
+      const key = `${year}-${pad(m)}`;
+      const name = new Date(year, m - 1).toLocaleDateString('en-GB', { month: 'short' });
+      choice(months, name, key === shown, () => { shown = key; build(); closePopup(); });
+    }
+  }
+
+  document.addEventListener('pointerdown', e => {
+    if (anchor && !popup.contains(e.target) && !anchor.contains(e.target)) closePopup();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closePopup(); });
+
+  // Extra breaks in minutes: empty means 0, anything but digits is NaN
+  const readBreaks = el => /^\d{0,3}$/.test(el.value.trim()) ? Number(el.value) : NaN;
+
+  // Worked minutes, or NaN if something is missing or doesn't add up
+  function workedBetween(from, to, breaks) {
+    const worked = readTime(to) - readTime(from) - BREAK - readBreaks(breaks);
+    return worked >= 0 ? worked : NaN;
+  }
+
+  // ---------- Calculator ----------
+  const startAmPm = addAmPm(start, 'AM');
+  const leaveAmPm = addAmPm(leave, 'PM');
+  addClock(start);
+  addClock(leave);
+
+  function update() {
+    const begin = readTime(start), more = readBreaks(extra);
+    extra.classList.toggle('bad', isNaN(more));
+    if (isNaN(begin) || isNaN(more)) {
+      $('result').textContent = isNaN(begin) ? 'Enter a start time' : 'Check the breaks';
+      $('details').textContent = '';
+      return;
+    }
+    const end = begin + WORK + BREAK + more;
+    $('result').textContent = 'Leave at ' + clock(end) + (end >= 1440 ? ', next day' : '');
+    $('details').innerHTML =
+      `Start: ${clock(begin)}<br>Work: 7 h 30 min<br>Standard break: 30 min<br>` +
+      `Extra breaks: ${more} min<br>Total time: ${Math.floor((end - begin) / 60)} h ${(end - begin) % 60} min`;
+  }
+
+  function preview() {
+    const worked = workedBetween(start, leave, extra);
+    const blocked = isWeekend(new Date()) ? "It's the weekend, nothing to add."
+      : db.holidays[todayKey()] ? 'Today is marked as a holiday.' : '';
+    add.disabled = blocked !== '' || isNaN(worked);
+    $('saved').textContent = blocked;
+    $('actual').textContent =
+      !isNaN(worked) ? `Worked: ${hm(worked)} (${signed(worked - WORK)})` :
+      !isNaN(readTime(start)) && !isNaN(readTime(leave)) ? 'Leave time is too early for this start time and breaks.' : '';
+  }
+
+  // Today's calculator fields are remembered if the page is closed
+  function dayChanged() {
+    const keep = el => isNaN(readTime(el)) ? '' : stored(readTime(el));
+    put('workHoursDay', { date: todayKey(), start: keep(start), extra: extra.value, leave: keep(leave) });
+    update();
+    preview();
+  }
+  for (const el of [start, extra, leave]) el.addEventListener('input', dayChanged);
+  for (const sel of [startAmPm, leaveAmPm]) sel.addEventListener('change', dayChanged);
+
+  add.onclick = () => {
+    const key = todayKey(), worked = workedBetween(start, leave, extra);
+    if (isNaN(worked) || isWeekend(new Date()) || db.holidays[key]) return;
+    const old = db.worked[key];
+    db.worked[key] = worked;
+    db.starts[key] = stored(readTime(start));
+    db.leaves[key] = stored(readTime(leave));
+    db.breaks[key] = readBreaks(extra);
+    save();
+    shown = key.slice(0, 7);
+    build();
+    $('saved').textContent = old === undefined || old === worked
+      ? `Saved ${hm(worked)} for today.`
+      : `Updated today from ${hm(old)} to ${hm(worked)}.`;
+  };
+
+  // ---------- Month sheet ----------
+  let shown = todayKey().slice(0, 7);   // "YYYY-MM"
+
+  function build() {
+    const [y, m] = shown.split('-').map(Number);
+    month.value = `${pad(m)}/${y}`;
+    month.classList.remove('bad');
+    rows.innerHTML = '';
+    for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) addRow(new Date(y, m - 1, d), `${shown}-${pad(d)}`);
+    totals();
+  }
+
+  function addRow(date, key) {
+    const weekend = isWeekend(date);
+    const tr = rows.insertRow();
+    tr.dataset.key = key;
+    tr.dataset.weekend = weekend ? 1 : '';
+    const label = name => `aria-label="${name} on ${key}" autocomplete="off"`;
+    tr.innerHTML =
+      `<td>${pad(date.getDate())} ${date.toLocaleDateString('en-GB', { weekday: 'short' })}</td>` +
+      `<td><input type="checkbox" class="holiday" ${label('Holiday')}></td>` +
+      `<td><div class="timebox"><input class="time from" ${label('Start time')}></div></td>` +
+      `<td><div class="timebox"><input class="time to" ${label('Leave time')}></div></td>` +
+      `<td><input class="breaks" inputmode="numeric" ${label('Extra breaks')}></td>` +
+      `<td></td><td></td><td></td>`;
+
+    const holiday = tr.querySelector('.holiday');
+    const from = tr.querySelector('.from'), to = tr.querySelector('.to'), breaks = tr.querySelector('.breaks');
+    const fromAmPm = addAmPm(from, 'AM'), toAmPm = addAmPm(to, 'PM');
+    const clocks = [addClock(from), addClock(to)];
+
+    const lock = () => {
+      for (const el of [from, to, breaks, fromAmPm, toAmPm, ...clocks]) el.disabled = weekend || holiday.checked;
+    };
+
+    holiday.disabled = weekend;
+    if (!weekend) {
+      holiday.checked = !!db.holidays[key];
+      if (db.starts[key]) writeTime(from, toMinutes(db.starts[key]));
+      if (db.leaves[key]) writeTime(to, toMinutes(db.leaves[key]));
+      if (db.breaks[key]) breaks.value = db.breaks[key];
+    }
+    lock();
+
+    const edited = () => {
+      // Days saved before leave times existed keep their total until both times are entered
+      const hadLeave = key in db.leaves;
+      const set = (store, value) => {
+        if (Number.isNaN(value) || value === '') delete store[key];
+        else store[key] = value;
+      };
+      const time = el => isNaN(readTime(el)) ? '' : stored(readTime(el));
+      set(db.starts, time(from));
+      set(db.leaves, time(to));
+      set(db.breaks, readBreaks(breaks) || '');
+      breaks.classList.toggle('bad', isNaN(readBreaks(breaks)));
+
+      const worked = workedBetween(from, to, breaks);
+      if (!isNaN(worked)) db.worked[key] = worked;
+      else if (hadLeave) delete db.worked[key];
+
+      // Flag a leave time that is earlier than start plus breaks
+      to.classList.toggle('bad', isNaN(worked) && !isNaN(readTime(from)) && !isNaN(readTime(to)));
+      save();
+      totals();
+    };
+
+    for (const el of [from, to, breaks]) {
+      el.addEventListener('input', edited);
+      el.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        let next = tr.nextElementSibling;
+        while (next && next.querySelector(`.${el.classList[el.classList.length - 1]}`).disabled) next = next.nextElementSibling;
+        next?.querySelector(`.${el.classList[el.classList.length - 1]}`).focus();
+      });
+    }
+    for (const sel of [fromAmPm, toAmPm]) sel.addEventListener('change', edited);
+
+    holiday.addEventListener('change', () => {
+      if (holiday.checked) db.holidays[key] = true;
+      else delete db.holidays[key];
+      lock();
+      save();
+      totals();
+      preview();
+    });
+  }
+
+  function totals() {
+    let sumWorked = 0, sumMin = 0;
+    for (const tr of rows.rows) {
+      const key = tr.dataset.key, weekend = !!tr.dataset.weekend;
+      const holiday = !weekend && !!db.holidays[key];
+      const worked = weekend ? undefined : holiday ? WORK : db.worked[key];
+      const min = weekend ? 0 : WORK;
+      const [, , , , , workedCell, minCell, diffCell] = tr.cells;
+
+      tr.className = key === todayKey() ? 'today' : weekend ? 'weekend' : holiday ? 'holiday' : '';
+      workedCell.textContent = worked === undefined ? '' : hm(worked);
+      minCell.textContent = hm(min);
+      diffCell.textContent = worked === undefined ? '' : signed(worked - min);
+      diffCell.className = worked === undefined ? '' : colour(worked - min);
+
+      if (worked !== undefined) { sumWorked += worked; sumMin += min; }
+    }
+    $('sumWorked').textContent = hm(sumWorked);
+    $('sumMin').textContent = hm(sumMin);
+    $('sumDiff').textContent = signed(sumWorked - sumMin);
+    $('sumDiff').className = colour(sumWorked - sumMin);
+  }
+
+  month.after(iconButton('Pick a month',
+    '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    () => showCalendar(+shown.slice(0, 4))));
+
+  month.addEventListener('change', () => {
+    const t = month.value.trim().match(/^(0?[1-9]|1[0-2])\s*[\/.\- ]?\s*(20\d{2})$/);
+    month.classList.toggle('bad', !t);
+    if (!t) return;
+    shown = `${t[2]}-${pad(+t[1])}`;
+    build();
+  });
+
+  // ---------- Backup ----------
+  $('backup').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(db)], { type: 'application/json' }));
+    a.download = `work_hours_backup_${todayKey()}.json`;
+    a.click();
+  };
+
+  $('restore').onchange = async e => {
+    const minutes = v => Number.isInteger(v) && v >= 0 && v <= 1440;
+    const time = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+    const checks = { worked: minutes, starts: time, leaves: time, breaks: minutes, holidays: v => v === true };
+    try {
+      let loaded = JSON.parse(await e.target.files[0].text());
+      if (!loaded.worked) loaded = { worked: loaded };   // oldest backup format
+      for (const name in checks) {
+        const ok = Object.entries(loaded[name] || {}).every(([k, v]) =>
+          /^\d{4}-\d{2}-\d{2}$/.test(k) && checks[name](v));
+        if (!ok) throw new Error();
+      }
+      for (const name in checks) Object.assign(db[name], loaded[name]);
+      save();
+      build();
+      preview();
+    } catch { alert('That file is not a valid backup.'); }
+    e.target.value = '';
+  };
+
+  // ---------- Tabs and time format ----------
+  function show(sheet) {
+    $('calc').hidden = sheet;
+    $('sheet').hidden = !sheet;
+    $('tabCalc').classList.toggle('on', !sheet);
+    $('tabSheet').classList.toggle('on', sheet);
+  }
+
+  function setFormat(twelve) {
+    // Read with the old format, then rewrite with the new one
+    const fields = [start, leave].map(el => [el, readTime(el)]);
+    use12 = twelve;
+    try { localStorage.setItem('workHours12h', twelve ? '1' : '0'); } catch {}
+    document.body.classList.toggle('h12', twelve);
+    for (const [el, min] of fields) if (!isNaN(min)) writeTime(el, min);
+    $('f12').classList.toggle('on', twelve);
+    $('f24').classList.toggle('on', !twelve);
+    start.placeholder = twelve ? '8:00' : '08:00';
+    leave.placeholder = twelve ? '4:00' : '16:00';
+    update();
+    preview();
+    build();
+  }
+
+  // Follows the system theme until you pick one
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    $('light').classList.toggle('on', theme === 'light');
+    $('dark').classList.toggle('on', theme === 'dark');
+  }
+  const chooseTheme = theme => { setTheme(theme); put('workHoursTheme', theme); };
+  $('light').onclick = () => chooseTheme('light');
+  $('dark').onclick = () => chooseTheme('dark');
+  const savedTheme = load('workHoursTheme');
+  setTheme(typeof savedTheme === 'string' ? savedTheme
+    : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+
+  $('restoreButton').onclick = () => $('restore').click();
+  $('tabCalc').onclick = () => show(false);
+  $('tabSheet').onclick = () => show(true);
+  $('f24').onclick = () => setFormat(false);
+  $('f12').onclick = () => setFormat(true);
+
+  // ---------- Start up ----------
+  writeTime(start, 8 * 60);
+  const day = load('workHoursDay');
+  if (day.date === todayKey()) {
+    start.value = '';
+    if (day.start) writeTime(start, toMinutes(day.start));
+    if (day.leave) writeTime(leave, toMinutes(day.leave));
+    extra.value = day.extra;
+  }
+  setFormat(use12);
+</script>
+</body>
+</html>
