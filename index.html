@@ -76,6 +76,19 @@
   .minus { color: #dc2626; }
   #restore { display: none; }
 
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; min-width: 0; }
+  #pause { height: auto; }
+  label.check { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 16px 0 4px; cursor: pointer; }
+  #notifyNote, #setNote { text-align: center; font-size: .85rem; opacity: .8; }
+  details { margin-top: 24px; padding-top: 8px; border-top: 1px solid #8886; }
+  summary { cursor: pointer; text-align: center; padding: 8px; }
+  .days { display: flex; justify-content: space-between; gap: 4px; }
+  label.day { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; font-size: .85rem; }
+  #leaveAlert { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; margin-bottom: 16px;
+                border: 1px solid #2563eb; border-radius: 8px; background: #2563eb26; }
+  #leaveAlert[hidden] { display: none; }
+
   /* Calendar and clock pickers */
   button.icon { flex: none; width: 34px; height: auto; min-height: 30px; display: grid; place-items: center; }
   .icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -109,6 +122,11 @@
 </style>
 </head>
 <body>
+  <div id="leaveAlert" hidden role="alert">
+    <span id="leaveAlertText"></span>
+    <button id="leaveDismiss">Dismiss</button>
+  </div>
+
   <nav>
     <div class="group">
       <button id="tabCalc" class="on">Calculator</button>
@@ -129,7 +147,10 @@
     <label for="start">Start time</label>
     <div class="timebox"><input id="start" autocomplete="off"></div>
     <label for="extra">Extra breaks in minutes (optional)</label>
-    <input id="extra" inputmode="numeric" autocomplete="off" placeholder="0">
+    <div class="row">
+      <input id="extra" inputmode="numeric" autocomplete="off" placeholder="0">
+      <button id="pause">Start break</button>
+    </div>
     <div id="result" aria-live="polite"></div>
     <div id="details"></div>
     <label for="leave">Actual leave time</label>
@@ -137,6 +158,19 @@
     <p id="actual" aria-live="polite"></p>
     <div class="actions"><button id="add" disabled>Add today to sheet</button></div>
     <p id="saved" aria-live="polite"></p>
+    <label class="check"><input type="checkbox" id="notify"> Remind me when it's time to leave</label>
+    <p id="notifyNote" aria-live="polite"></p>
+
+    <details id="settings">
+      <summary>Settings</summary>
+      <label for="setWork">Work day (hours:minutes)</label>
+      <input id="setWork" autocomplete="off">
+      <label for="setBreak">Standard break (minutes)</label>
+      <input id="setBreak" inputmode="numeric" autocomplete="off">
+      <label>Days off every week</label>
+      <div class="days" id="setDays"></div>
+      <p id="setNote" aria-live="polite"></p>
+    </details>
   </section>
 
   <section id="sheet" hidden>
@@ -153,7 +187,7 @@
           </div>
         </div>
         <p id="holidayStatus" aria-live="polite"></p>
-        <p>The 30 min break is taken off automatically. Enter only extra breaks, in minutes.</p>
+        <p id="breakNote"></p>
       </div>
       <aside>
         <div id="mini"></div>
@@ -181,9 +215,6 @@
 <div id="popup" hidden></div>
 
 <script>
-  const WORK = 7 * 60 + 30;
-  const BREAK = 30;
-
   const $ = id => document.getElementById(id);
   const start = $('start'), extra = $('extra'), leave = $('leave'), add = $('add');
   const month = $('month'), rows = $('rows');
@@ -208,6 +239,15 @@
   const db = {};
   for (const name in KEYS) db[name] = load(KEYS[name]);
 
+  // Settings: work day and standard break in minutes, days off as weekday numbers (0 = Sunday)
+  const cleanSettings = s => ({
+    work: Number.isInteger(s?.work) && s.work >= 30 && s.work <= 960 ? s.work : 450,
+    pause: Number.isInteger(s?.pause) && s.pause >= 0 && s.pause <= 240 ? s.pause : 30,
+    off: Array.isArray(s?.off) && s.off.length < 7 && s.off.every(d => Number.isInteger(d) && d >= 0 && d <= 6) ? s.off : [0, 6]
+  });
+  const settings = cleanSettings(load('workHoursSettings'));
+  let WORK = settings.work, BREAK = settings.pause;
+
   function save() {
     const ok = Object.keys(KEYS).map(name => put(KEYS[name], db[name]));
     if (ok.includes(false)) alert('This browser is blocking storage. Use "Save backup".');
@@ -222,7 +262,7 @@
   const hm = min => `${Math.floor(min / 60)}:${pad(min % 60)}`;
   const signed = d => (d > 0 ? '+' : d < 0 ? '-' : '') + hm(Math.abs(d));
   const colour = d => d > 0 ? 'plus' : d < 0 ? 'minus' : '';
-  const isWeekend = date => date.getDay() % 6 === 0;
+  const isWeekend = date => settings.off.includes(date.getDay());
 
   function todayKey() {
     const now = new Date();
@@ -237,7 +277,7 @@
 
   // Accepts 8, 830, 8:30, 8.30 and an optional typed am/pm
   function parts(text) {
-    const t = text.trim().toLowerCase().match(/^(\d{1,2})(?:[:.]?(\d{2}))?\s*(?:([ap])\.?(?:m\.?)?)?$/);
+    const t = text.trim().toLowerCase().match(/^(\d{1,2})(?::|[:.]?(\d{2}))?\s*(?:([ap])\.?(?:m\.?)?)?$/);
     if (!t) return null;
     const h = +t[1], m = +(t[2] || 0), half = t[3];
     if (m > 59 || h > 23 || (half && (h < 1 || h > 12))) return null;
@@ -245,6 +285,28 @@
   }
 
   const ampm = el => el.nextElementSibling;
+
+  // Puts the colon in while you type digits: 8 -> 8:   810 -> 8:10   1620 -> 16:20
+  function colonize(digits) {
+    const n = digits.length, first = +digits[0];
+    if (first === 0) return n === 1 ? digits : digits.slice(0, 2) + ':' + digits.slice(2);   // 08:10
+    if (first >= (use12 ? 2 : 3)) return digits[0] + ':' + digits.slice(1, 3);               // can only be a one-digit hour
+    if (n < 3) return digits;                                                                // 1 or 16: could still go either way
+    if (n === 4) return digits.slice(0, 2) + ':' + digits.slice(2);
+
+    // Three digits: 130 could be 1:30 or 13:0, so wait for a fourth digit
+    const hour = +digits.slice(0, 2) <= (use12 ? 12 : 23), minute = +digits.slice(1) <= 59;
+    if (hour && minute) return digits;
+    if (minute) return digits[0] + ':' + digits.slice(1);
+    return hour ? digits.slice(0, 2) + ':' + digits[2] : digits;
+  }
+
+  // Only plain digits get a colon. Letters and deleting are left alone.
+  function autoColon(el, e) {
+    if (e.inputType?.startsWith('delete')) return;
+    el.value = el.value.replace(/:{2,}/g, ':');   // you typed the colon we had just added
+    if (/^\d{1,4}$/.test(el.value)) el.value = colonize(el.value);
+  }
 
   // Minutes after midnight, or NaN
   function readTime(el) {
@@ -272,6 +334,7 @@
     sel.add(new Option('PM'));
     sel.value = initial;
     el.after(sel);
+    el.addEventListener('input', e => autoColon(el, e));
     el.addEventListener('input', () => {
       if (!el.value.trim()) { sel.value = initial; return; }
       const t = parts(el.value);
@@ -459,13 +522,13 @@
     const end = begin + WORK + BREAK + more;
     $('result').textContent = 'Leave at ' + clock(end) + (end >= 1440 ? ', next day' : '');
     $('details').innerHTML =
-      `Start: ${clock(begin)}<br>Work: 7 h 30 min<br>Standard break: 30 min<br>` +
+      `Start: ${clock(begin)}<br>Work: ${Math.floor(WORK / 60)} h ${WORK % 60} min<br>Standard break: ${BREAK} min<br>` +
       `Extra breaks: ${more} min<br>Total time: ${Math.floor((end - begin) / 60)} h ${(end - begin) % 60} min`;
   }
 
   function preview() {
     const worked = workedBetween(start, leave, extra);
-    const blocked = isWeekend(new Date()) ? "It's the weekend, nothing to add."
+    const blocked = isWeekend(new Date()) ? 'Today is a day off, nothing to add.'
       : isHoliday(todayKey()) ? 'Today is marked as a holiday.' : '';
     add.disabled = blocked !== '' || isNaN(worked);
     $('saved').textContent = blocked;
@@ -544,10 +607,11 @@
 
     // Labour Code art. 154: a holiday on a weekend (Easter aside) moves
     // to the next free working day
+    const satSun = date => date.getDay() % 6 === 0;
     for (const [m, dd, name] of fixed) {
       const date = new Date(year, m - 1, dd);
-      if (!isWeekend(date)) continue;
-      do date.setDate(date.getDate() + 1); while (isWeekend(date) || list[dateKey(date)]);
+      if (!satSun(date)) continue;
+      do date.setDate(date.getDate() + 1); while (satSun(date) || list[dateKey(date)]);
       list[dateKey(date)] = `Day off for ${name}`;
     }
     return list;
@@ -755,7 +819,7 @@
   // ---------- Backup ----------
   $('backup').onclick = () => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(db)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...db, settings })], { type: 'application/json' }));
     a.download = `work_hours_backup_${todayKey()}.json`;
     a.click();
   };
@@ -773,11 +837,155 @@
         if (!ok) throw new Error();
       }
       for (const name in checks) Object.assign(db[name], loaded[name]);
+      if (loaded.settings) {
+        Object.assign(settings, cleanSettings(loaded.settings));
+        useSettings();
+      }
       save();
       build();
       preview();
     } catch { alert('That file is not a valid backup.'); }
     e.target.value = '';
+  };
+
+  // ---------- Settings ----------
+  for (const d of [1, 2, 3, 4, 5, 6, 0]) {
+    const label = document.createElement('label');
+    label.className = 'day';
+    label.innerHTML = `<span>${['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'][d]}</span><input type="checkbox" value="${d}">`;
+    $('setDays').append(label);
+  }
+
+  // Show the current settings everywhere they appear
+  function useSettings() {
+    WORK = settings.work;
+    BREAK = settings.pause;
+    put('workHoursSettings', settings);
+    $('setWork').value = hm(WORK);
+    $('setBreak').value = BREAK;
+    for (const box of $('setDays').querySelectorAll('input')) box.checked = settings.off.includes(+box.value);
+    $('breakNote').textContent = `The ${BREAK} min break is taken off automatically. Enter only extra breaks, in minutes.`;
+  }
+
+  // Saved days with both times are worked out again with the new rules
+  function settingsChanged() {
+    useSettings();
+    for (const key in db.leaves) {
+      if (!(key in db.starts)) continue;
+      const worked = toMinutes(db.leaves[key]) - toMinutes(db.starts[key]) - BREAK - (db.breaks[key] || 0);
+      if (worked >= 0) db.worked[key] = worked;
+    }
+    save();
+    build();
+    dayChanged();
+    $('setNote').textContent = 'Saved. Every day in the sheet uses these settings.';
+  }
+
+  $('setWork').addEventListener('change', () => {
+    const t = $('setWork').value.trim().match(/^(\d{1,2})(?:[:.]?([0-5]\d))?$/);
+    const min = t ? +t[1] * 60 + +(t[2] || 0) : NaN;
+    $('setWork').classList.toggle('bad', !(min >= 30 && min <= 960));
+    if (!(min >= 30 && min <= 960)) return;
+    settings.work = min;
+    settingsChanged();
+  });
+
+  $('setBreak').addEventListener('change', () => {
+    const t = $('setBreak').value.trim();
+    const min = /^\d{1,3}$/.test(t) ? +t : NaN;
+    $('setBreak').classList.toggle('bad', !(min <= 240));
+    if (!(min <= 240)) return;
+    settings.pause = min;
+    settingsChanged();
+  });
+
+  $('setDays').addEventListener('change', e => {
+    const off = [...$('setDays').querySelectorAll('input:checked')].map(box => +box.value);
+    if (off.length === 7) {
+      e.target.checked = false;
+      $('setNote').textContent = 'At least one day has to be a workday.';
+      return;
+    }
+    settings.off = off;
+    settingsChanged();
+  });
+
+  // ---------- Break timer ----------
+  const pause = $('pause');
+  let breakFrom = load('workHoursBreak').date === todayKey() ? load('workHoursBreak').from : 0;
+
+  function drawBreak() {
+    pause.classList.toggle('on', breakFrom > 0);
+    pause.textContent = breakFrom ? `End break ${Math.floor((Date.now() - breakFrom) / 60000)} min` : 'Start break';
+  }
+
+  pause.onclick = () => {
+    if (breakFrom) {
+      const minutes = Math.round((Date.now() - breakFrom) / 60000);
+      const before = readBreaks(extra);
+      breakFrom = 0;
+      extra.value = Math.min(999, (isNaN(before) ? 0 : before) + minutes) || '';
+      dayChanged();
+    } else {
+      breakFrom = Date.now();
+    }
+    put('workHoursBreak', { date: todayKey(), from: breakFrom });
+    drawBreak();
+  };
+
+  // ---------- Leave reminder ----------
+  const notify = $('notify'), TITLE = document.title;
+  notify.checked = load('workHoursNotify') === true;
+
+  function leaveTarget() {
+    return readTime(start) + WORK + BREAK + readBreaks(extra);   // NaN if something is missing
+  }
+
+  const minutesNow = () => { const t = new Date(); return t.getHours() * 60 + t.getMinutes(); };
+
+  function remind(target) {
+    const text = `It's time to leave (${clock(target)}).`;
+    $('leaveAlertText').textContent = text;
+    $('leaveAlert').hidden = false;
+    document.title = `Time to leave! ${clock(target)}`;
+    try {
+      if (Notification.permission === 'granted') new Notification('Time to leave', { body: text });
+    } catch {}
+  }
+
+  function checkReminder() {
+    if (!notify.checked || load('workHoursReminded') === todayKey()) return;
+    const target = leaveTarget();
+    if (isNaN(target) || target >= 1440 || isWeekend(new Date()) || isHoliday(todayKey())) return;
+    if (minutesNow() < target) return;
+    put('workHoursReminded', todayKey());
+    remind(target);
+  }
+
+  function describeReminder() {
+    let allowed = false;
+    try { allowed = Notification.permission === 'granted'; } catch {}
+    $('notifyNote').textContent = !notify.checked ? '' : allowed
+      ? 'Keep this tab open. You get a pop-up once a day at your leave time.'
+      : 'Keep this tab open. Pop-ups are blocked here, so you get a banner and the tab title changes instead.';
+  }
+
+  notify.addEventListener('change', async () => {
+    put('workHoursNotify', notify.checked);
+    if (notify.checked) {
+      // A time that has already passed today doesn't trigger a reminder
+      const target = leaveTarget();
+      if (!isNaN(target) && minutesNow() >= target) put('workHoursReminded', todayKey());
+      try {
+        if (Notification.permission === 'default') await Notification.requestPermission();
+      } catch {}
+    }
+    describeReminder();
+  });
+
+  $('leaveDismiss').onclick = () => {
+    $('leaveAlert').hidden = true;
+    document.title = TITLE;
   };
 
   // ---------- Tabs and time format ----------
@@ -837,8 +1045,16 @@
     }
     extra.value = day.extra;
   }
+  useSettings();
   setFormat(use12);
   dayChanged();   // remember the start time straight away
+
+  drawBreak();
+  setInterval(drawBreak, 5000);
+  describeReminder();
+  checkReminder();
+  setInterval(checkReminder, 15000);
+  document.addEventListener('visibilitychange', checkReminder);
 
   // A tab left open overnight starts fresh the next day
   document.addEventListener('visibilitychange', () => {
