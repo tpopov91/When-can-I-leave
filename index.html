@@ -34,7 +34,13 @@
   #popup select.ampm { height: 36px; margin-left: 6px; font-size: 1rem; }
   #result { font-size: 2rem; font-weight: 700; margin: 24px 0 8px; }
   #details { line-height: 1.7; opacity: .75; }
-  #month { max-width: 200px; }
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px; }
+  .top > div { flex: 1 1 360px; }
+  aside { width: 260px; margin: 0 auto; }
+  .fields { display: flex; flex-wrap: wrap; gap: 0 16px; }
+  .fields label { margin-top: 0; }
+  #month { width: 160px; }
+  .fields #month, #country, .monthbox button.icon { box-sizing: border-box; height: 46px; }
 
   .scroll { overflow-x: auto; margin: 16px 0; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -46,7 +52,24 @@
   td input.breaks { width: 56px; }
   input:disabled, select:disabled { opacity: .35; }
   tr.weekend { background: #8882; }
-  tr.holiday { background: #f59e0b26; }
+  tr.public { background: #3b82f626; }
+  tr.holiday { background: #eab30833; }
+  tr.public td:first-child, tr.holiday td:first-child { color: #dc2626; font-weight: 700; }
+  #country { width: 200px; padding: 8px; }
+
+  /* Thumbnail calendar */
+  #mini { display: grid; grid-template-columns: repeat(7, 34px); gap: 3px; justify-content: center; margin: 0 0 8px; text-align: center; font-size: .85rem; }
+  #mini span, .legend i { border-radius: 5px; line-height: 26px; }
+  #mini .head { opacity: .6; }
+  .up { background: #22c55e40; }
+  .down { background: #ef444440; }
+  .official { background: #3b82f640; }
+  .own { background: #eab30855; }
+  #mini .official, #mini .own { color: #dc2626; font-weight: 700; }
+  #mini .now { outline: 2px solid #2563eb; }
+  .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; font-size: .8rem; }
+  .legend i { display: inline-block; width: 12px; height: 12px; margin-right: 4px; border-radius: 3px; vertical-align: -1px; }
+  #holidayList { text-align: center; font-size: .85rem; line-height: 1.6; }
   tr.today { background: #2563eb33; }
   tfoot td { font-weight: 700; }
   .plus { color: #16a34a; }
@@ -74,6 +97,15 @@
   .hand.idle { opacity: .45; }
   .dial::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px;
                  border-radius: 50%; background: #2563eb; }
+
+  /* Wide screens: the calendar floats beside the sheet and stays put while scrolling */
+  @media (min-width: 1260px) {
+    :root { --left: max(0px, min((100% - 932px) / 2, 100% - 1240px)); }
+    body { margin-left: var(--left); }
+    aside { position: fixed; top: 32px; left: calc(var(--left) + 940px); margin: 0; padding: 12px;
+            max-height: calc(100vh - 64px); overflow-y: auto; box-sizing: content-box;
+            border: 1px solid #8886; border-radius: 12px; box-shadow: 0 6px 20px #0002; }
+  }
 </style>
 </head>
 <body>
@@ -108,9 +140,30 @@
   </section>
 
   <section id="sheet" hidden>
-    <label for="month">Month</label>
-    <div class="monthbox"><input id="month" autocomplete="off" placeholder="MM/YYYY"></div>
-    <p>The 30 min break is taken off automatically. Enter only extra breaks, in minutes.</p>
+    <div class="top">
+      <div>
+        <div class="fields">
+          <div>
+            <label for="month">Month</label>
+            <div class="monthbox"><input id="month" autocomplete="off" placeholder="MM/YYYY"></div>
+          </div>
+          <div>
+            <label for="country">Public holidays</label>
+            <select id="country"></select>
+          </div>
+        </div>
+        <p id="holidayStatus" aria-live="polite"></p>
+        <p>The 30 min break is taken off automatically. Enter only extra breaks, in minutes.</p>
+      </div>
+      <aside>
+        <div id="mini"></div>
+        <div class="legend">
+          <span><i class="up"></i>Over</span><span><i class="down"></i>Under</span>
+          <span><i class="official"></i>Public holiday</span><span><i class="own"></i>Marked by you</span>
+        </div>
+        <p id="holidayList"></p>
+      </aside>
+    </div>
     <div class="scroll">
       <table>
         <thead><tr><th>Date</th><th>Holiday</th><th>Start time</th><th>Leave time</th><th>Extra breaks</th><th>Worked</th><th>Minimum</th><th>Difference</th></tr></thead>
@@ -150,7 +203,7 @@
     starts: 'workHoursStarts',     // "08:10"
     leaves: 'workHoursLeaves',     // "16:20"
     breaks: 'workHoursBreaks',     // extra minutes
-    holidays: 'workHoursHolidays'  // true
+    holidays: 'workHoursHolidays'  // your ticks: true or false
   };
   const db = {};
   for (const name in KEYS) db[name] = load(KEYS[name]);
@@ -413,7 +466,7 @@
   function preview() {
     const worked = workedBetween(start, leave, extra);
     const blocked = isWeekend(new Date()) ? "It's the weekend, nothing to add."
-      : db.holidays[todayKey()] ? 'Today is marked as a holiday.' : '';
+      : isHoliday(todayKey()) ? 'Today is marked as a holiday.' : '';
     add.disabled = blocked !== '' || isNaN(worked);
     $('saved').textContent = blocked;
     $('actual').textContent =
@@ -447,7 +500,7 @@
 
   add.onclick = () => {
     const key = todayKey(), worked = workedBetween(start, leave, extra);
-    if (isNaN(worked) || isWeekend(new Date()) || db.holidays[key]) return;
+    if (isNaN(worked) || isWeekend(new Date()) || isHoliday(key)) return;
     const old = db.worked[key];
     db.worked[key] = worked;
     db.starts[key] = stored(readTime(start));
@@ -461,6 +514,117 @@
       : `Updated today from ${hm(old)} to ${hm(worked)}.`;
   };
 
+  // ---------- Public holidays ----------
+  // Bulgaria is calculated here and works offline. Other countries are
+  // downloaded once per year from nagerholidays.com and then remembered.
+  const COUNTRIES = 'BG AT AU BE BR CA CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IT LT LU LV MT NL NO PL PT RO RS SE SI SK TR UA US'.split(' ');
+  let country = load('workHoursCountry');
+  if (typeof country !== 'string') country = 'BG';
+  const downloaded = load('workHoursPublic');   // { "DE-2026": { date: name } }
+  const bulgarian = {};
+
+  const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  function bulgaria(year) {
+    const list = {};
+    // Orthodox Easter Sunday (valid 1900-2099)
+    const d = (19 * (year % 19) + 15) % 30;
+    const e = (2 * (year % 4) + 4 * (year % 7) - d + 34) % 7;
+    const month = Math.floor((d + e + 114) / 31), day = (d + e + 114) % 31 + 1;
+    ['Good Friday', 'Holy Saturday', 'Easter Sunday', 'Easter Monday'].forEach((name, i) => {
+      list[dateKey(new Date(year, month - 1, day + 13 + i - 2))] = name;
+    });
+
+    const fixed = [
+      [1, 1, "New Year's Day"], [3, 3, 'Liberation Day'], [5, 1, 'Labour Day'], [5, 6, "St George's Day"],
+      [5, 24, 'Culture and Literacy Day'], [9, 6, 'Unification Day'], [9, 22, 'Independence Day'],
+      [12, 24, 'Christmas Eve'], [12, 25, 'Christmas Day'], [12, 26, 'Second Day of Christmas']
+    ];
+    for (const [m, dd, name] of fixed) list[dateKey(new Date(year, m - 1, dd))] = name;
+
+    // Labour Code art. 154: a holiday on a weekend (Easter aside) moves
+    // to the next free working day
+    for (const [m, dd, name] of fixed) {
+      const date = new Date(year, m - 1, dd);
+      if (!isWeekend(date)) continue;
+      do date.setDate(date.getDate() + 1); while (isWeekend(date) || list[dateKey(date)]);
+      list[dateKey(date)] = `Day off for ${name}`;
+    }
+    return list;
+  }
+
+  function publicName(key) {
+    const year = key.slice(0, 4);
+    if (country === 'BG') return (bulgarian[year] ||= bulgaria(+year))[key];
+    return downloaded[`${country}-${year}`]?.[key];
+  }
+
+  // Your own tick or untick always wins over the public list
+  const isHoliday = key => db.holidays[key] ?? !!publicName(key);
+
+  const loading = new Set();
+  async function fetchHolidays(year) {
+    const id = `${country}-${year}`;
+    $('holidayStatus').textContent = '';
+    if (country === 'BG' || !country || downloaded[id] || loading.has(id)) return;
+    loading.add(id);
+    $('holidayStatus').textContent = 'Downloading holidays...';
+    try {
+      const response = await fetch(`https://nagerholidays.com/api/v4/Holidays/${country}/${year}`);
+      if (!response.ok) throw new Error();
+      const list = {};
+      for (const h of await response.json()) {
+        // Nationwide days off only
+        if (h.nationalHoliday && h.holidayTypes.includes('Public')) list[h.date] = h.name;
+      }
+      downloaded[id] = list;
+      put('workHoursPublic', downloaded);
+      build();
+      preview();
+    } catch {
+      $('holidayStatus').textContent = 'Could not download holidays. Check your connection, or tick them by hand.';
+    }
+    loading.delete(id);
+  }
+
+  const countryNames = new Intl.DisplayNames(['en'], { type: 'region' });
+  $('country').add(new Option('None', ''));
+  for (const code of COUNTRIES) $('country').add(new Option(countryNames.of(code), code));
+  $('country').value = country;
+  $('country').onchange = () => {
+    country = $('country').value;
+    put('workHoursCountry', country);
+    build();
+    preview();
+  };
+
+  // ---------- Thumbnail calendar ----------
+  function drawCalendar() {
+    const [y, m] = shown.split('-').map(Number);
+    const mini = $('mini');
+    mini.innerHTML = '';
+    const cell = (text, className = '', title = '') =>
+      mini.appendChild(Object.assign(document.createElement('span'), { textContent: text, className, title }));
+
+    for (const name of ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']) cell(name, 'head');
+    for (let i = (new Date(y, m - 1, 1).getDay() + 6) % 7; i > 0; i--) cell('');
+
+    const names = [];
+    for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+      const key = `${shown}-${pad(d)}`;
+      const weekend = isWeekend(new Date(y, m - 1, d));
+      const official = publicName(key);
+      // A public holiday you unticked is treated as a normal day
+      const holiday = isHoliday(key) && (!weekend || official);
+      const diff = !weekend && !holiday && key in db.worked ? db.worked[key] - WORK : 0;
+      let type = diff > 0 ? 'up' : diff < 0 ? 'down' : '';
+      if (holiday) type = official ? 'official' : 'own';
+      if (holiday) names.push(`${d}: ${official || 'Marked by you'}`);
+      cell(d, `${type}${key === todayKey() ? ' now' : ''}`, holiday ? official || 'Holiday' : diff ? signed(diff) : '');
+    }
+    $('holidayList').innerText = names.join('\n');
+  }
+
   // ---------- Month sheet ----------
   let shown = todayKey().slice(0, 7);   // "YYYY-MM"
 
@@ -471,6 +635,7 @@
     rows.innerHTML = '';
     for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) addRow(new Date(y, m - 1, d), `${shown}-${pad(d)}`);
     totals();
+    fetchHolidays(y);
   }
 
   function addRow(date, key) {
@@ -498,7 +663,7 @@
 
     holiday.disabled = weekend;
     if (!weekend) {
-      holiday.checked = !!db.holidays[key];
+      holiday.checked = isHoliday(key);
       if (db.starts[key]) writeTime(from, toMinutes(db.starts[key]));
       if (db.leaves[key]) writeTime(to, toMinutes(db.leaves[key]));
       if (db.breaks[key]) breaks.value = db.breaks[key];
@@ -540,8 +705,9 @@
     for (const sel of [fromAmPm, toAmPm]) sel.addEventListener('change', edited);
 
     holiday.addEventListener('change', () => {
-      if (holiday.checked) db.holidays[key] = true;
-      else delete db.holidays[key];
+      // Only store a tick that differs from the public list
+      if (holiday.checked === !!publicName(key)) delete db.holidays[key];
+      else db.holidays[key] = holiday.checked;
       lock();
       save();
       totals();
@@ -553,12 +719,13 @@
     let sumWorked = 0, sumMin = 0;
     for (const tr of rows.rows) {
       const key = tr.dataset.key, weekend = !!tr.dataset.weekend;
-      const holiday = !weekend && !!db.holidays[key];
+      const holiday = !weekend && isHoliday(key);
       const worked = weekend ? undefined : holiday ? WORK : db.worked[key];
       const min = weekend ? 0 : WORK;
       const [, , , , , workedCell, minCell, diffCell] = tr.cells;
 
-      tr.className = key === todayKey() ? 'today' : weekend ? 'weekend' : holiday ? 'holiday' : '';
+      tr.className = key === todayKey() ? 'today' : holiday ? (publicName(key) ? 'public' : 'holiday') : weekend ? 'weekend' : '';
+      tr.title = publicName(key) || '';
       workedCell.textContent = worked === undefined ? '' : hm(worked);
       minCell.textContent = hm(min);
       diffCell.textContent = worked === undefined ? '' : signed(worked - min);
@@ -570,6 +737,7 @@
     $('sumMin').textContent = hm(sumMin);
     $('sumDiff').textContent = signed(sumWorked - sumMin);
     $('sumDiff').className = colour(sumWorked - sumMin);
+    drawCalendar();
   }
 
   month.after(iconButton('Pick a month',
@@ -595,7 +763,7 @@
   $('restore').onchange = async e => {
     const minutes = v => Number.isInteger(v) && v >= 0 && v <= 1440;
     const time = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
-    const checks = { worked: minutes, starts: time, leaves: time, breaks: minutes, holidays: v => v === true };
+    const checks = { worked: minutes, starts: time, leaves: time, breaks: minutes, holidays: v => typeof v === 'boolean' };
     try {
       let loaded = JSON.parse(await e.target.files[0].text());
       if (!loaded.worked) loaded = { worked: loaded };   // oldest backup format
