@@ -80,6 +80,7 @@
   .row input { flex: 1; min-width: 0; }
   #pause { height: auto; }
   label.check { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 16px 0 4px; cursor: pointer; }
+  #sheetSaved:empty { display: none; }
   #notifyNote, #setNote { text-align: center; font-size: .85rem; opacity: .8; }
   details { margin-top: 24px; padding-top: 8px; border-top: 1px solid #8886; }
   summary { cursor: pointer; text-align: center; padding: 8px; }
@@ -188,6 +189,7 @@
         </div>
         <p id="holidayStatus" aria-live="polite"></p>
         <p id="breakNote"></p>
+        <p id="sheetSaved" aria-live="polite"></p>
       </div>
       <aside>
         <div id="mini"></div>
@@ -557,10 +559,21 @@
     preview();
   }
   for (const el of [start, extra, leave]) el.addEventListener('input', dayChanged);
+
+  // Enter in Start, Extra breaks or Leave saves today, like the button
+  for (const el of [start, extra, leave]) {
+    el.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      el.dispatchEvent(new Event('change'));   // tidy the time first
+      dayChanged();
+      add.click();                             // does nothing while the button is disabled
+    });
+  }
   for (const sel of [startAmPm, leaveAmPm]) sel.addEventListener('change', dayChanged);
   // Emptying the leave field brings the calculated time back
   leave.addEventListener('change', () => { if (!leave.value.trim()) dayChanged(); });
 
+  let savedTimer;
   add.onclick = () => {
     const key = todayKey(), worked = workedBetween(start, leave, extra);
     if (isNaN(worked) || isWeekend(new Date()) || isHoliday(key)) return;
@@ -575,7 +588,25 @@
     $('saved').textContent = old === undefined || old === worked
       ? `Saved ${hm(worked)} for today.`
       : `Updated today from ${hm(old)} to ${hm(worked)}.`;
+
+    // Also tell you on the sheet tab
+    $('sheetSaved').textContent = $('saved').textContent;
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => { $('sheetSaved').textContent = ''; }, 4000);
   };
+
+  // Enter on today's row sends its times to the calculator, then saves like the button
+  function saveFromRow(from, to, breaks, fromAmPm, toAmPm) {
+    for (const el of [from, to]) el.dispatchEvent(new Event('change'));
+    start.value = from.value;
+    startAmPm.value = fromAmPm.value;
+    leave.value = to.value;
+    leaveAmPm.value = toAmPm.value;
+    extra.value = breaks.value;
+    ownLeave = leave.value.trim() !== '';
+    dayChanged();
+    add.click();
+  }
 
   // ---------- Public holidays ----------
   // Bulgaria is calculated here and works offline. Other countries are
@@ -758,15 +789,21 @@
     };
 
     for (const el of [from, to, breaks]) {
+      const column = el === from ? 'from' : el === to ? 'to' : 'breaks';
       el.addEventListener('input', edited);
       el.addEventListener('keydown', e => {
         if (e.key !== 'Enter') return;
         let next = tr.nextElementSibling;
-        while (next && next.querySelector(`.${el.classList[el.classList.length - 1]}`).disabled) next = next.nextElementSibling;
-        next?.querySelector(`.${el.classList[el.classList.length - 1]}`).focus();
+        while (next && next.querySelector(`.${column}`).disabled) next = next.nextElementSibling;
+        const nextKey = next?.dataset.key;
+
+        // Saving today rebuilds the sheet, so find the next row again afterwards
+        if (key === todayKey()) saveFromRow(from, to, breaks, fromAmPm, toAmPm);
+        rows.querySelector(`tr[data-key="${nextKey}"] .${column}`)?.focus();
       });
     }
     for (const sel of [fromAmPm, toAmPm]) sel.addEventListener('change', edited);
+    for (const el of [from, to]) el.addEventListener('change', edited);   // keep the red flag after tidying
 
     holiday.addEventListener('change', () => {
       // Only store a tick that differs from the public list
