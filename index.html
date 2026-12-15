@@ -78,7 +78,8 @@
 
   .row { display: flex; gap: 8px; }
   .row input { flex: 1; min-width: 0; }
-  #pause { height: auto; }
+  .row .timebox { flex: 1; }
+  #pause, #leaveNow { height: auto; }
   label.check { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 16px 0 4px; cursor: pointer; }
   #sheetSaved:empty { display: none; }
   #notifyNote, #setNote { text-align: center; font-size: .85rem; opacity: .8; }
@@ -155,7 +156,10 @@
     <div id="result" aria-live="polite"></div>
     <div id="details"></div>
     <label for="leave">Actual leave time</label>
-    <div class="timebox"><input id="leave" autocomplete="off"></div>
+    <div class="row">
+      <div class="timebox"><input id="leave" autocomplete="off"></div>
+      <button id="leaveNow">Leave now</button>
+    </div>
     <p id="actual" aria-live="polite"></p>
     <div class="actions"><button id="add" disabled>Add today to sheet</button></div>
     <p id="saved" aria-live="polite"></p>
@@ -250,9 +254,18 @@
   const settings = cleanSettings(load('workHoursSettings'));
   let WORK = settings.work, BREAK = settings.pause;
 
+  const written = {};
+  for (const name in KEYS) written[name] = JSON.stringify(db[name]);
+
   function save() {
-    const ok = Object.keys(KEYS).map(name => put(KEYS[name], db[name]));
-    if (ok.includes(false)) alert('This browser is blocking storage. Use "Save backup".');
+    let failed = false;
+    for (const name in KEYS) {
+      const text = JSON.stringify(db[name]);
+      if (text === written[name]) continue;
+      if (put(KEYS[name], db[name])) written[name] = text;
+      else failed = true;
+    }
+    if (failed) alert('This browser is blocking storage. Use "Save backup".');
   }
 
   // ---------- Time helpers ----------
@@ -266,10 +279,9 @@
   const colour = d => d > 0 ? 'plus' : d < 0 ? 'minus' : '';
   const isWeekend = date => settings.off.includes(date.getDay());
 
-  function todayKey() {
-    const now = new Date();
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  }
+  const dateKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const todayKey = () => dateKey();
+  const minutesNow = () => { const t = new Date(); return t.getHours() * 60 + t.getMinutes(); };
 
   function clock(total) {
     const h = Math.floor(total / 60) % 24;
@@ -319,6 +331,8 @@
     if (half) h = h % 12 + (half === 'p' ? 12 : 0);
     return h * 60 + t.m;
   }
+
+  const timeOf = el => isNaN(readTime(el)) ? '' : stored(readTime(el));
 
   function writeTime(el, min) {
     const h = Math.floor(min / 60);
@@ -553,8 +567,7 @@
   function dayChanged(e) {
     if (e && (e.target === leave || e.target === leaveAmPm)) ownLeave = leave.value.trim() !== '';
     else if (!ownLeave) fillLeave();
-    const keep = el => isNaN(readTime(el)) ? '' : stored(readTime(el));
-    put('workHoursDay', { date: todayKey(), start: keep(start), extra: extra.value, leave: ownLeave ? keep(leave) : '' });
+    put('workHoursDay', { date: todayKey(), start: timeOf(start), extra: extra.value, leave: ownLeave ? timeOf(leave) : '' });
     update();
     preview();
   }
@@ -572,6 +585,15 @@
   for (const sel of [startAmPm, leaveAmPm]) sel.addEventListener('change', dayChanged);
   // Emptying the leave field brings the calculated time back
   leave.addEventListener('change', () => { if (!leave.value.trim()) dayChanged(); });
+
+  // Leave now: uses the current time as the leave time and saves today
+  $('leaveNow').onclick = () => {
+    writeTime(leave, minutesNow());
+    leave.classList.remove('bad');
+    ownLeave = true;
+    dayChanged();
+    add.click();   // does nothing while the button is disabled
+  };
 
   let savedTimer;
   add.onclick = () => {
@@ -616,8 +638,6 @@
   if (typeof country !== 'string') country = 'BG';
   const downloaded = load('workHoursPublic');   // { "DE-2026": { date: name } }
   const bulgarian = {};
-
-  const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
   function bulgaria(year) {
     const list = {};
@@ -704,7 +724,7 @@
     for (const name of ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']) cell(name, 'head');
     for (let i = (new Date(y, m - 1, 1).getDay() + 6) % 7; i > 0; i--) cell('');
 
-    const names = [];
+    const names = [], today = todayKey();
     for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
       const key = `${shown}-${pad(d)}`;
       const weekend = isWeekend(new Date(y, m - 1, d));
@@ -715,7 +735,7 @@
       let type = diff > 0 ? 'up' : diff < 0 ? 'down' : '';
       if (holiday) type = official ? 'official' : 'own';
       if (holiday) names.push(`${d}: ${official || 'Marked by you'}`);
-      cell(d, `${type}${key === todayKey() ? ' now' : ''}`, holiday ? official || 'Holiday' : diff ? signed(diff) : '');
+      cell(d, `${type}${key === today ? ' now' : ''}`, holiday ? official || 'Holiday' : diff ? signed(diff) : '');
     }
     $('holidayList').innerText = names.join('\n');
   }
@@ -772,9 +792,8 @@
         if (Number.isNaN(value) || value === '') delete store[key];
         else store[key] = value;
       };
-      const time = el => isNaN(readTime(el)) ? '' : stored(readTime(el));
-      set(db.starts, time(from));
-      set(db.leaves, time(to));
+      set(db.starts, timeOf(from));
+      set(db.leaves, timeOf(to));
       set(db.breaks, readBreaks(breaks) || '');
       breaks.classList.toggle('bad', isNaN(readBreaks(breaks)));
 
@@ -818,6 +837,7 @@
 
   function totals() {
     let sumWorked = 0, sumMin = 0;
+    const today = todayKey();
     for (const tr of rows.rows) {
       const key = tr.dataset.key, weekend = !!tr.dataset.weekend;
       const holiday = !weekend && isHoliday(key);
@@ -825,7 +845,7 @@
       const min = weekend ? 0 : WORK;
       const [, , , , , workedCell, minCell, diffCell] = tr.cells;
 
-      tr.className = key === todayKey() ? 'today' : holiday ? (publicName(key) ? 'public' : 'holiday') : weekend ? 'weekend' : '';
+      tr.className = key === today ? 'today' : holiday ? (publicName(key) ? 'public' : 'holiday') : weekend ? 'weekend' : '';
       tr.title = publicName(key) || '';
       workedCell.textContent = worked === undefined ? '' : hm(worked);
       minCell.textContent = hm(min);
@@ -949,7 +969,8 @@
 
   // ---------- Break timer ----------
   const pause = $('pause');
-  let breakFrom = load('workHoursBreak').date === todayKey() ? load('workHoursBreak').from : 0;
+  const savedBreak = load('workHoursBreak');
+  let breakFrom = savedBreak.date === todayKey() ? savedBreak.from : 0;
 
   function drawBreak() {
     pause.classList.toggle('on', breakFrom > 0);
@@ -977,8 +998,6 @@
   function leaveTarget() {
     return readTime(start) + WORK + BREAK + readBreaks(extra);   // NaN if something is missing
   }
-
-  const minutesNow = () => { const t = new Date(); return t.getHours() * 60 + t.getMinutes(); };
 
   function remind(target) {
     const text = `It's time to leave (${clock(target)}).`;
@@ -1091,11 +1110,11 @@
   describeReminder();
   checkReminder();
   setInterval(checkReminder, 15000);
-  document.addEventListener('visibilitychange', checkReminder);
-
   // A tab left open overnight starts fresh the next day
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && todayKey() !== openedOn) location.reload();
+    if (document.hidden) return;
+    if (todayKey() !== openedOn) location.reload();
+    else checkReminder();
   });
 </script>
 </body>
